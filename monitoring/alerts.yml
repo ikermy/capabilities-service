@@ -1,0 +1,161 @@
+groups:
+  - name: capabilities-service
+    interval: 30s
+    rules:
+
+      # ─── Error Rate ────────────────────────────────────────────────────────────
+
+      - alert: CapabilitiesHighErrorRate
+        expr: |
+          (
+            sum(rate(capabilities_requests_total{status!="success"}[5m]))
+            /
+            sum(rate(capabilities_requests_total[5m]))
+          ) > 0.10
+        for: 2m
+        labels:
+          severity: warning
+          service: capabilities-service
+        annotations:
+          summary: "High error rate on capabilities-service"
+          description: >
+            Error rate is {{ $value | humanizePercentage }} (threshold: 10%).
+            Check logs: kubectl logs -l app=capabilities-service --tail=100
+
+      - alert: CapabilitiesCriticalErrorRate
+        expr: |
+          (
+            sum(rate(capabilities_requests_total{status!="success"}[5m]))
+            /
+            sum(rate(capabilities_requests_total[5m]))
+          ) > 0.30
+        for: 1m
+        labels:
+          severity: critical
+          service: capabilities-service
+        annotations:
+          summary: "CRITICAL error rate on capabilities-service"
+          description: >
+            Error rate is {{ $value | humanizePercentage }} (threshold: 30%).
+            Immediate action required. Consider rollback:
+            kubectl rollout undo deployment/capabilities-service
+
+      # ─── BarcodeGen (BFF) ──────────────────────────────────────────────────────
+
+      - alert: CapabilitiesBFFUnavailable
+        expr: |
+          (
+            sum(rate(capabilities_requests_total{status="barcodegen"}[5m]))
+            /
+            sum(rate(capabilities_requests_total[5m]))
+          ) > 0.30
+        for: 1m
+        labels:
+          severity: critical
+          service: capabilities-service
+        annotations:
+          summary: "BFF/BarcodeGen unavailable for capabilities-service"
+          description: >
+            {{ $value | humanizePercentage }} of requests failing due to BFF.
+            Check BFF service health. Disable capabilities if BFF down > 50%:
+            kubectl set env deployment/capabilities-service MAINTENANCE_MODE=true
+
+      # ─── Shadow Bans ───────────────────────────────────────────────────────────
+
+      - alert: CapabilitiesShadowBansHigh
+        expr: capabilities_shadowbans_active > 100
+        for: 5m
+        labels:
+          severity: warning
+          service: capabilities-service
+        annotations:
+          summary: "High number of active shadow bans"
+          description: >
+            {{ $value }} shadow bans active (threshold: 100).
+            Possible abuse wave or misconfigured thresholds.
+            Review: GET /admin/shadow-bans
+
+      - alert: CapabilitiesShadowBansCritical
+        expr: capabilities_shadowbans_active > 200
+        for: 2m
+        labels:
+          severity: critical
+          service: capabilities-service
+        annotations:
+          summary: "Critical number of shadow bans — possible DDoS"
+          description: >
+            {{ $value }} shadow bans active (threshold: 200).
+            Review abuse detection configuration.
+
+      # ─── Latency ───────────────────────────────────────────────────────────────
+
+      - alert: CapabilitiesHighDecodeLatency
+        expr: |
+          histogram_quantile(0.99, rate(capabilities_decode_duration_ms_bucket[5m])) > 5000
+        for: 3m
+        labels:
+          severity: warning
+          service: capabilities-service
+        annotations:
+          summary: "High PDF417 decode latency (p99 > 5s)"
+          description: >
+            p99 decode latency: {{ $value }}ms.
+            Check image sizes and zxing-cpp performance.
+
+      - alert: CapabilitiesHighBFFLatency
+        expr: |
+          histogram_quantile(0.99, rate(capabilities_barcodegen_duration_ms_bucket[5m])) > 10000
+        for: 3m
+        labels:
+          severity: warning
+          service: capabilities-service
+        annotations:
+          summary: "High BFF/BarcodeGen latency (p99 > 10s)"
+          description: >
+            p99 BFF call latency: {{ $value }}ms.
+            BFF may be overloaded or network degraded.
+
+      # ─── Rate Limiting ─────────────────────────────────────────────────────────
+
+      - alert: CapabilitiesRateLimitSpike
+        expr: |
+          sum(rate(capabilities_rate_limit_hits[5m])) > 50
+        for: 2m
+        labels:
+          severity: warning
+          service: capabilities-service
+        annotations:
+          summary: "Rate limit hits spike"
+          description: >
+            {{ $value }} rate limit hits/s over last 5 minutes.
+            Possible scraping or burst traffic. Consider tightening limits:
+            PUT /admin/config/rate-limit
+
+      # ─── Hash Duplicates ───────────────────────────────────────────────────────
+
+      - alert: CapabilitiesHashDuplicateSpike
+        expr: |
+          rate(capabilities_hash_duplicates_total[5m]) > 10
+        for: 3m
+        labels:
+          severity: warning
+          service: capabilities-service
+        annotations:
+          summary: "High rate of duplicate image submissions"
+          description: >
+            {{ $value }} duplicate images/s. Possible automated resubmission attack.
+
+      # ─── Service Down ──────────────────────────────────────────────────────────
+
+      - alert: CapabilitiesServiceDown
+        expr: up{job="capabilities-service"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          service: capabilities-service
+        annotations:
+          summary: "capabilities-service is DOWN"
+          description: >
+            Instance {{ $labels.instance }} is unreachable.
+            Check pod status: kubectl get pods -l app=capabilities-service
+

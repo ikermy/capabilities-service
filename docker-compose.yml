@@ -1,0 +1,32 @@
+services:
+  capabilities:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        ZXING_VERSION: v2.2.1
+    image: capabilities-service:dev
+    container_name: capabilities-service
+    ports:
+      - "8081:8080"
+    environment:
+      PORT: "8080"
+      ENV: "development"
+      # BFF и Redis не нужны для теста декодера — сервис поднимется с mock-ами
+      BFF_URL: ""
+      REDIS_URL: ""
+      KAFKA_BROKERS: ""
+      # Watermark и shadow ban отключаем для чистого теста
+      ENABLE_WATERMARK: "false"
+      ENABLE_SHADOW_BAN: "false"
+      ENABLE_CAPTCHA: "false"
+      ENABLE_HASH_CHECK: "false"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+
